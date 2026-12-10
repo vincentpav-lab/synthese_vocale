@@ -87,7 +87,8 @@ async def synthetiser_morceau(index: int, texte: str) -> str:
     )
     audio = base64.b64decode(response.audio_data)
     fichier = await client.files.upload_async(
-        file={"file_name": f"roman_tts_chunk_{index}.mp3", "content": audio}
+        file={"file_name": f"roman_tts_chunk_{index}.mp3", "content": audio},
+        purpose="ocr",
     )
     return fichier.id
 
@@ -103,7 +104,8 @@ async def fusionner_morceaux_audio(morceaux_file_ids: list[str]) -> dict:
         reponse = await client.files.download_async(file_id=file_id)
         fusionnes += reponse.content
     fichier = await client.files.upload_async(
-        file={"file_name": "roman_tts_fusionne.mp3", "content": fusionnes}
+        file={"file_name": "roman_tts_fusionne.mp3", "content": fusionnes},
+        purpose="ocr",
     )
     return {"file_id": fichier.id, "taille_octets": len(fusionnes)}
 
