@@ -90,7 +90,9 @@ async def resoudre_fichier_par_titre(
     payload = json.loads(result["content"][0]["text"])
     files = payload.get("files") or []
     if not files:
-        raise workflows.WorkflowError(f"Aucun fichier .md trouvé avec le titre '{titre}'.")
+        raise workflows.WorkflowError(
+            f"Aucun fichier .md trouvé avec le titre '{titre}'."
+        )
     return files[0]["id"]
 
 
