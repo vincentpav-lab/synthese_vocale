@@ -26,15 +26,19 @@ class RomanTtsInput(pydantic.BaseModel):
     fichier_texte_id: str | None = None
     titre_fichier_texte: str | None = None
     nom_fichier: str = "roman_audio.mp3"
+    deposer_sur_drive: bool = False
     dossier_parent_id: str | None = None
+    expiration_lien_heures: int = 24
 
 
 class RomanTtsOutput(pydantic.BaseModel):
     nombre_mots: int
     nombre_morceaux: int
     taille_octets: int
-    drive_file_id: str
-    drive_view_url: str
+    fichier_id: str
+    url_telechargement: str
+    drive_file_id: str = ""
+    drive_view_url: str = ""
 
 
 def decouper_en_morceaux(texte: str, cible_mots: int = CHUNK_TARGET_WORDS) -> list[str]:
@@ -151,6 +155,18 @@ async def fusionner_morceaux_audio(morceaux_file_ids: list[str]) -> dict:
 
 
 @workflows.activity(
+    name="creer-lien-telechargement",
+    start_to_close_timeout=timedelta(minutes=2),
+)
+async def creer_lien_telechargement(audio_file_id: str, expiration_heures: int) -> str:
+    client = get_mistral_client()
+    reponse = await client.files.get_signed_url_async(
+        file_id=audio_file_id, expiry=min(max(expiration_heures, 1), 168)
+    )
+    return reponse.url
+
+
+@workflows.activity(
     name="deposer-fichier-drive",
     start_to_close_timeout=timedelta(minutes=10),
 )
@@ -197,13 +213,23 @@ class RomanTtsWorkflow:
         for index, morceau in enumerate(morceaux):
             morceaux_file_ids.append(await synthetiser_morceau(index, morceau))
         fusion = await fusionner_morceaux_audio(morceaux_file_ids)
-        depot = await deposer_fichier_drive(
-            entree.nom_fichier, fusion["file_id"], entree.dossier_parent_id
+        url = await creer_lien_telechargement(
+            fusion["file_id"], entree.expiration_lien_heures
         )
+        drive_file_id = ""
+        drive_view_url = ""
+        if entree.deposer_sur_drive:
+            depot = await deposer_fichier_drive(
+                entree.nom_fichier, fusion["file_id"], entree.dossier_parent_id
+            )
+            drive_file_id = depot["id"]
+            drive_view_url = depot["view_url"]
         return RomanTtsOutput(
             nombre_mots=len(texte.split()),
             nombre_morceaux=len(morceaux),
             taille_octets=fusion["taille_octets"],
-            drive_file_id=depot["id"],
-            drive_view_url=depot["view_url"],
+            fichier_id=fusion["file_id"],
+            url_telechargement=url,
+            drive_file_id=drive_file_id,
+            drive_view_url=drive_view_url,
         )
