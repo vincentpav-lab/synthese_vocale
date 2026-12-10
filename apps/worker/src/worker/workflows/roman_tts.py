@@ -83,7 +83,7 @@ async def resoudre_fichier_par_titre(
     result = await client.call_tool(
         tool_name="search_files",
         arguments={
-            "query": f"title = '{titre.replace(chr(39), chr(92) + chr(39))}' and (mimeType = 'text/markdown' or mimeType = 'text/plain')",
+            "query": f"title = '{titre.replace(chr(39), chr(92) + chr(39))}' and (mimeType = 'text/markdown' or mimeType = 'text/plain' or mimeType = 'application/vnd.google-apps.document')",
             "page_size": 5,
         },
     )
@@ -91,7 +91,7 @@ async def resoudre_fichier_par_titre(
     files = payload.get("files") or []
     if not files:
         raise workflows.WorkflowError(
-            f"Aucun fichier .md trouvé avec le titre '{titre}'."
+            f"Aucun fichier .md, .txt ou Google Doc trouvé avec le titre '{titre}'."
         )
     return files[0]["id"]
 
