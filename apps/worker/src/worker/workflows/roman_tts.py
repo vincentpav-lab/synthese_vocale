@@ -76,7 +76,7 @@ def decouper_en_morceaux(texte: str, cible_mots: int = CHUNK_TARGET_WORDS) -> li
     name="synthetiser-morceau",
     start_to_close_timeout=timedelta(minutes=5),
 )
-async def synthetiser_morceau(texte: str) -> str:
+async def synthetiser_morceau(index: int, texte: str) -> str:
     client = get_mistral_client()
     response = await client.audio.speech.complete_async(
         model=TTS_MODEL,
@@ -85,13 +85,27 @@ async def synthetiser_morceau(texte: str) -> str:
         expressiveness=TTS_EXPRESSIVENESS,
         response_format=TTS_RESPONSE_FORMAT,
     )
-    return response.audio_data
+    audio = base64.b64decode(response.audio_data)
+    fichier = await client.files.upload_async(
+        file={"file_name": f"roman_tts_chunk_{index}.mp3", "content": audio}
+    )
+    return fichier.id
 
 
-@workflows.activity(name="fusionner-morceaux-audio")
-async def fusionner_morceaux_audio(morceaux_b64: list[str]) -> str:
-    fusionnes = b"".join(base64.b64decode(morceau) for morceau in morceaux_b64)
-    return base64.b64encode(fusionnes).decode()
+@workflows.activity(
+    name="fusionner-morceaux-audio",
+    start_to_close_timeout=timedelta(minutes=10),
+)
+async def fusionner_morceaux_audio(morceaux_file_ids: list[str]) -> dict:
+    client = get_mistral_client()
+    fusionnes = b""
+    for file_id in morceaux_file_ids:
+        reponse = await client.files.download_async(file_id=file_id)
+        fusionnes += reponse.content
+    fichier = await client.files.upload_async(
+        file={"file_name": "roman_tts_fusionne.mp3", "content": fusionnes}
+    )
+    return {"file_id": fichier.id, "taille_octets": len(fusionnes)}
 
 
 @workflows.activity(
@@ -100,10 +114,13 @@ async def fusionner_morceaux_audio(morceaux_b64: list[str]) -> str:
 )
 async def deposer_fichier_drive(
     titre: str,
-    contenu_b64: str,
+    audio_file_id: str,
     dossier_parent_id: str | None,
     client: ToolCallClient = Depends(google_drive),
 ) -> dict:
+    mistral = get_mistral_client()
+    reponse = await mistral.files.download_async(file_id=audio_file_id)
+    contenu_b64 = base64.b64encode(reponse.content).decode()
     arguments: dict = {
         "title": titre,
         "base64_content": contenu_b64,
@@ -125,17 +142,17 @@ class RomanTtsWorkflow:
         morceaux = decouper_en_morceaux(entree.texte)
         if not morceaux:
             raise workflows.WorkflowError("Le texte fourni est vide.")
-        audios_b64: list[str] = []
-        for morceau in morceaux:
-            audios_b64.append(await synthetiser_morceau(morceau))
-        audio_fusionne_b64 = await fusionner_morceaux_audio(audios_b64)
+        morceaux_file_ids: list[str] = []
+        for index, morceau in enumerate(morceaux):
+            morceaux_file_ids.append(await synthetiser_morceau(index, morceau))
+        fusion = await fusionner_morceaux_audio(morceaux_file_ids)
         depot = await deposer_fichier_drive(
-            entree.nom_fichier, audio_fusionne_b64, entree.dossier_parent_id
+            entree.nom_fichier, fusion["file_id"], entree.dossier_parent_id
         )
         return RomanTtsOutput(
             nombre_mots=len(entree.texte.split()),
             nombre_morceaux=len(morceaux),
-            taille_octets=len(base64.b64decode(audio_fusionne_b64)),
+            taille_octets=fusion["taille_octets"],
             drive_file_id=depot["id"],
             drive_view_url=depot["view_url"],
         )
