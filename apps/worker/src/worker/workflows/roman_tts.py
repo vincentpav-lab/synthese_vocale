@@ -102,6 +102,7 @@ async def fusionner_morceaux_audio(morceaux_file_ids: list[str]) -> dict:
     fusionnes = b""
     for file_id in morceaux_file_ids:
         reponse = await client.files.download_async(file_id=file_id)
+        await reponse.aread()
         fusionnes += reponse.content
     fichier = await client.files.upload_async(
         file={"file_name": "roman_tts_fusionne.mp3", "content": fusionnes},
@@ -122,6 +123,7 @@ async def deposer_fichier_drive(
 ) -> dict:
     mistral = get_mistral_client()
     reponse = await mistral.files.download_async(file_id=audio_file_id)
+    await reponse.aread()
     contenu_b64 = base64.b64encode(reponse.content).decode()
     arguments: dict = {
         "title": titre,
