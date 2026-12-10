@@ -23,7 +23,8 @@ CHUNK_TARGET_WORDS = 400
 
 
 class RomanTtsInput(pydantic.BaseModel):
-    texte: str
+    fichier_texte_id: str | None = None
+    titre_fichier_texte: str | None = None
     nom_fichier: str = "roman_audio.mp3"
     dossier_parent_id: str | None = None
 
@@ -70,6 +71,42 @@ def decouper_en_morceaux(texte: str, cible_mots: int = CHUNK_TARGET_WORDS) -> li
     if courant:
         morceaux.append(" ".join(courant))
     return morceaux
+
+
+@workflows.activity(
+    name="resoudre-fichier-par-titre",
+)
+async def resoudre_fichier_par_titre(
+    titre: str,
+    client: ToolCallClient = Depends(google_drive),
+) -> str:
+    result = await client.call_tool(
+        tool_name="search_files",
+        arguments={
+            "query": f"title = '{titre.replace(chr(39), chr(92) + chr(39))}' and (mimeType = 'text/markdown' or mimeType = 'text/plain')",
+            "page_size": 5,
+        },
+    )
+    payload = json.loads(result["content"][0]["text"])
+    files = payload.get("files") or []
+    if not files:
+        raise workflows.WorkflowError(f"Aucun fichier .md trouvé avec le titre '{titre}'.")
+    return files[0]["id"]
+
+
+@workflows.activity(
+    name="lire-texte-depuis-drive",
+    start_to_close_timeout=timedelta(minutes=5),
+)
+async def lire_texte_depuis_drive(
+    fichier_id: str,
+    client: ToolCallClient = Depends(google_drive),
+) -> str:
+    result = await client.call_tool(
+        tool_name="read_file_content", arguments={"file_id": fichier_id}
+    )
+    payload = json.loads(result["content"][0]["text"])
+    return payload["file_content"]
 
 
 @workflows.activity(
@@ -143,9 +180,17 @@ async def deposer_fichier_drive(
 class RomanTtsWorkflow:
     @workflows.workflow.entrypoint
     async def run(self, entree: RomanTtsInput) -> RomanTtsOutput:
-        morceaux = decouper_en_morceaux(entree.texte)
+        if (entree.fichier_texte_id is None) == (entree.titre_fichier_texte is None):
+            raise workflows.WorkflowError(
+                "Indiquez exactement un des deux champs : fichier_texte_id ou titre_fichier_texte."
+            )
+        fichier_id = entree.fichier_texte_id or await resoudre_fichier_par_titre(
+            entree.titre_fichier_texte or ""
+        )
+        texte = await lire_texte_depuis_drive(fichier_id)
+        morceaux = decouper_en_morceaux(texte)
         if not morceaux:
-            raise workflows.WorkflowError("Le texte fourni est vide.")
+            raise workflows.WorkflowError("Le fichier texte fourni est vide.")
         morceaux_file_ids: list[str] = []
         for index, morceau in enumerate(morceaux):
             morceaux_file_ids.append(await synthetiser_morceau(index, morceau))
@@ -154,7 +199,7 @@ class RomanTtsWorkflow:
             entree.nom_fichier, fusion["file_id"], entree.dossier_parent_id
         )
         return RomanTtsOutput(
-            nombre_mots=len(entree.texte.split()),
+            nombre_mots=len(texte.split()),
             nombre_morceaux=len(morceaux),
             taille_octets=fusion["taille_octets"],
             drive_file_id=depot["id"],
